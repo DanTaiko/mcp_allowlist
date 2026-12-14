@@ -35,7 +35,7 @@ module McpAllowlist
 
         exception = exception.original_error || exception
       end
-      McpAllowlist.configuration.error_reporter.call(exception, nil)
+      McpAllowlist.configuration.fault_handler.call(exception, nil)
     end
   end
 end

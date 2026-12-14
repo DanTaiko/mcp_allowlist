@@ -27,7 +27,7 @@ the language model only what an allow-list names. It is built on the official
 McpAllowlist.configure do |config|
   config.logger = Rails.logger
   config.not_found_errors = [ ActiveRecord::RecordNotFound ]
-  config.error_reporter = ->(error, tool_name) { Rails.error.report(error, context: { tool: tool_name }) }
+  config.fault_handler = ->(error, tool_name) { Rails.error.report(error, context: { tool: tool_name }) }
   # A transform takes scalars unless it says `takes: :hash`. A :hash transform names the keys of
   # the Hash it answers in `returns:`; an answer with another key raises.
   config.transform(:person, takes: :hash, returns: %i[person_id]) do |people|

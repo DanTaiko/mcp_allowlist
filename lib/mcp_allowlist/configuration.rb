@@ -17,13 +17,13 @@ module McpAllowlist
     Transform = Data.define(:callable, :takes, :returns)
 
     # message: ->(key, **options) { String }, the sentence a refusal answers.
-    # error_reporter: ->(error, tool_name) { }, called for an unexpected exception; tool_name is
+    # fault_handler: ->(error, tool_name) { }, called for an unexpected exception; tool_name is
     #   nil when the exception was raised outside a tool.
-    attr_accessor :message, :error_reporter, :logger, :not_found_errors
+    attr_accessor :message, :fault_handler, :logger, :not_found_errors
 
     def initialize
       @message = ->(key, **options) { format(DEFAULT_MESSAGES.fetch(key), **options) }
-      @error_reporter = ->(_error, _tool_name) { }
+      @fault_handler = ->(_error, _tool_name) { }
       @logger = Logger.new(nil)
       @not_found_errors = []
       @transforms = {}

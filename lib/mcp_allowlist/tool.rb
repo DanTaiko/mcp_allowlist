@@ -76,7 +76,7 @@ module McpAllowlist
       refuse(message(:not_found))
     rescue StandardError => error
       outcome = "failed"
-      McpAllowlist.configuration.error_reporter.call(error, self.class.tool_name)
+      McpAllowlist.configuration.fault_handler.call(error, self.class.tool_name)
       refuse(message(:failed))
     ensure
       CallLog.write(tool: self.class.tool_name, caller_id: caller.id, declared: declared_names,

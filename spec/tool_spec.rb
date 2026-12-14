@@ -23,7 +23,7 @@ RSpec.describe McpAllowlist::Tool do
 
   def reporting
     reported = []
-    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error.class, name ] }
+    McpAllowlist.configuration.fault_handler = ->(error, name) { reported << [ error.class, name ] }
     reported
   end
 
@@ -95,7 +95,7 @@ RSpec.describe McpAllowlist::Tool do
 
   it "reports any other error and never sends its message" do
     reported = []
-    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error.message, name ] }
+    McpAllowlist.configuration.fault_handler = ->(error, name) { reported << [ error.message, name ] }
     response = run(make_tool { raise "secret Markerov" })
 
     expect(text(response)).to eq("msg:failed")

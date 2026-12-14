@@ -91,7 +91,7 @@ RSpec.describe "the mcp gem contract" do
 
   it "hands an exception the SDK catches outside a tool's rescue to the configured reporter, without its context" do
     reported = []
-    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error.message, name ] }
+    McpAllowlist.configuration.fault_handler = ->(error, name) { reported << [ error.message, name ] }
     broken = Class.new(McpAllowlist::Tool) do
       read_only_tool "contract_broken", title: "Broken", description: "Raises before the tool's own rescue."
       gateless
@@ -107,7 +107,7 @@ RSpec.describe "the mcp gem contract" do
 
   it "reports no expected SDK refusal, whose message quotes the model's text" do
     reported = []
-    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error, name ] }
+    McpAllowlist.configuration.fault_handler = ->(error, name) { reported << [ error, name ] }
     call_endpoint(caller: caller, registry: registry, body: tool_call("Markerov Zinovy"))
     call_endpoint(caller: caller, registry: registry,
                   body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "contract_echo", arguments: "Markerov" } })
@@ -117,7 +117,7 @@ RSpec.describe "the mcp gem contract" do
 
   it "reports an internal RequestHandlerError as its original error, and one without an original as itself" do
     reported = []
-    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error, name ] }
+    McpAllowlist.configuration.fault_handler = ->(error, name) { reported << [ error, name ] }
     original = RuntimeError.new("inner")
     wrapped = MCP::Server::RequestHandlerError.new("outer", {}, error_type: :internal_error, original_error: original)
     bare = MCP::Server::RequestHandlerError.new("bare", {}, error_type: :internal_error)
