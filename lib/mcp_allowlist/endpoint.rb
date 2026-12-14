@@ -9,7 +9,9 @@ module McpAllowlist
   #
   # An exception the SDK catches outside a tool's own rescue goes to the configured error
   # reporter with no tool name. The SDK's context (the request, its arguments among them) is
-  # not passed on: it holds text the language model chose.
+  # not passed on: it holds text the language model chose. An expected refusal of the SDK
+  # (an unknown tool, arguments that are not an object) is a RequestHandlerError of another
+  # type than :internal_error; its message quotes the model's text, so it is not reported.
   module Endpoint
     def self.call(request:, caller:, registry:, name:, version:, instructions: nil)
       request.body&.rewind
@@ -24,9 +26,16 @@ module McpAllowlist
     end
 
     def self.sdk_configuration
-      ::MCP::Configuration.new(
-        exception_reporter: ->(exception, _sdk_context) { McpAllowlist.configuration.error_reporter.call(exception, nil) }
-      )
+      ::MCP::Configuration.new(exception_reporter: ->(exception, _sdk_context) { report_sdk_exception(exception) })
+    end
+
+    def self.report_sdk_exception(exception)
+      if exception.is_a?(::MCP::Server::RequestHandlerError)
+        return unless exception.error_type == :internal_error
+
+        exception = exception.original_error || exception
+      end
+      McpAllowlist.configuration.error_reporter.call(exception, nil)
     end
   end
 end

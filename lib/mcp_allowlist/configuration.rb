@@ -12,8 +12,9 @@ module McpAllowlist
     # the transform builds its own output).
     TRANSFORM_INPUTS = %i[scalar hash].freeze
 
-    # A registered transform: the callable and the kind of value it takes.
-    Transform = Data.define(:callable, :takes)
+    # A registered transform: the callable, the kind of value it takes, and for a :hash
+    # transform the keys its output Hash may hold.
+    Transform = Data.define(:callable, :takes, :returns)
 
     # message: ->(key, **options) { String }, the sentence a refusal answers.
     # error_reporter: ->(error, tool_name) { }, called for an unexpected exception; tool_name is
@@ -33,10 +34,16 @@ module McpAllowlist
     # returns their replacements in the same order, so it can load what it needs in one query.
     # The projection checks each value against `takes` before the transform sees it, so a
     # :scalar transform never turns a Hash or an Array into text that carries unnamed keys.
-    def transform(name, callable = nil, takes: :scalar, &block)
+    # A :hash transform declares in `returns` the keys of the Hash it answers; an answer with
+    # any other key, or with a value that is not a scalar, raises, so a copy of the input can
+    # never leave.
+    def transform(name, callable = nil, takes: :scalar, returns: nil, &block)
       raise ArgumentError, "takes must be one of #{TRANSFORM_INPUTS.inspect}" unless TRANSFORM_INPUTS.include?(takes)
+      raise ArgumentError, "a :hash transform needs returns: [keys]" if takes == :hash && Array(returns).empty?
+      raise ArgumentError, "returns: applies only to a :hash transform" if takes == :scalar && returns
 
-      @transforms[name.to_sym] = Transform.new(callable: callable || block, takes: takes)
+      @transforms[name.to_sym] = Transform.new(callable: callable || block, takes: takes,
+                                               returns: returns && returns.map(&:to_sym).freeze)
     end
 
     def transform_for(name)

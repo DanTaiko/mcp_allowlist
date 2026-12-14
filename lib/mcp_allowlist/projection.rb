@@ -38,7 +38,8 @@ module McpAllowlist
       results = McpAllowlist.configuration.transform_for(name).callable.call(values)
       raise ArgumentError, "transform #{name.inspect} returned #{results.size} values for #{values.size}" if results.size != values.size
 
-      results.each_with_index { |result, index| check_output(name, values[index], result) }
+      returns = McpAllowlist.configuration.transform_for(name).returns
+      results.each { |result| check_output(name, returns, result) }
     end
 
     def collect(value, shape, pending)
@@ -81,13 +82,16 @@ module McpAllowlist
       raise ArgumentError, "transform #{name.inspect} takes a #{takes}, not a #{value.class}"
     end
 
-    # A transform answers what it built: a scalar, nil, or a Hash of scalars. It never hands its
-    # input back, which would let a Hash leave with keys no shape names.
-    def check_output(name, input, output)
-      return if output.nil? || self.class.scalar?(output)
-      return if output.is_a?(Hash) && !output.equal?(input) && output.each_value.all? { |inner| inner.nil? || self.class.scalar?(inner) }
+    # A :scalar transform answers a scalar or nil. A :hash transform answers nil or a Hash
+    # whose keys are among its declared `returns` and whose values are scalars or nil, so a
+    # copy of its input, which would carry keys no shape names, raises.
+    def check_output(name, returns, output)
+      return if output.nil?
+      return if returns.nil? && self.class.scalar?(output)
+      return if returns && output.is_a?(Hash) && (output.keys - returns).empty? &&
+                output.each_value.all? { |inner| inner.nil? || self.class.scalar?(inner) }
 
-      raise ArgumentError, "transform #{name.inspect} returned a #{output.class} it did not build"
+      raise ArgumentError, "transform #{name.inspect} answered a value outside its declared output"
     end
 
     def next_result(name)

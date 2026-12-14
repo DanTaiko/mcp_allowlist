@@ -105,6 +105,29 @@ RSpec.describe "the mcp gem contract" do
     expect(reported).to eq([ [ "outside the tool", nil ] ])
   end
 
+  it "reports no expected SDK refusal, whose message quotes the model's text" do
+    reported = []
+    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error, name ] }
+    call_endpoint(caller: caller, registry: registry, body: tool_call("Markerov Zinovy"))
+    call_endpoint(caller: caller, registry: registry,
+                  body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "contract_echo", arguments: "Markerov" } })
+
+    expect(reported).to be_empty
+  end
+
+  it "reports an internal RequestHandlerError as its original error, and one without an original as itself" do
+    reported = []
+    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error, name ] }
+    original = RuntimeError.new("inner")
+    wrapped = MCP::Server::RequestHandlerError.new("outer", {}, error_type: :internal_error, original_error: original)
+    bare = MCP::Server::RequestHandlerError.new("bare", {}, error_type: :internal_error)
+    refusal = MCP::Server::RequestHandlerError.new("Tool not found: Markerov", {}, error_type: :invalid_params)
+    reporter = McpAllowlist::Endpoint.sdk_configuration.exception_reporter
+    [ wrapped, bare, refusal ].each { |error| reporter.call(error, { request: { name: "Markerov" } }) }
+
+    expect(reported).to eq([ [ original, nil ], [ bare, nil ] ])
+  end
+
   it "marks an error response with the error keyword" do
     response = MCP::Tool::Response.new([ { type: "text", text: "no" } ], error: true)
 

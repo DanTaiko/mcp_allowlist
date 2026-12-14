@@ -73,22 +73,50 @@ RSpec.describe McpAllowlist::Projection do
   end
 
   it "gives a Hash to a transform registered as taking one, and sends only what it built" do
-    McpAllowlist.configuration.transform(:person, takes: :hash) { |people| people.map { |person| { person_id: person[:id] } } }
+    McpAllowlist.configuration.transform(:person, takes: :hash, returns: %i[person_id]) do |people|
+      people.map { |person| { person_id: person[:id] } }
+    end
 
     expect(described_class.row({ owner: { id: 3, name: "Markerov" } }, { owner: :person })).to eq(owner: { person_id: 3 })
     expect { described_class.row({ owner: "Markerov" }, { owner: :person }) }.to raise_error(ArgumentError)
   end
 
-  it "refuses a Hash transform that hands its input back or answers a nested value" do
-    McpAllowlist.configuration.transform(:echo, takes: :hash) { |people| people }
-    McpAllowlist.configuration.transform(:deep, takes: :hash) { |people| people.map { |person| { inner: person } } }
+  it "refuses a Hash transform answer with a key outside its returns, a copy of the input among them" do
+    config = McpAllowlist.configuration
+    config.transform(:echo, takes: :hash, returns: %i[id]) { |people| people }
+    config.transform(:copy, takes: :hash, returns: %i[id]) { |people| people.map(&:dup) }
+    config.transform(:to_h, takes: :hash, returns: %i[id]) { |people| people.map(&:to_h) }
+    config.transform(:extra, takes: :hash, returns: %i[id]) { |people| people.map { |person| { id: person[:id], name: person[:name] } } }
+    row = { owner: { id: 3, name: "Markerov" } }
 
-    expect { described_class.row({ owner: { id: 3, name: "Markerov" } }, { owner: :echo }) }.to raise_error(ArgumentError)
-    expect { described_class.row({ owner: { id: 3, name: "Markerov" } }, { owner: :deep }) }.to raise_error(ArgumentError)
+    %i[echo copy to_h extra].each do |name|
+      expect { described_class.row(row, { owner: name }) }.to raise_error(ArgumentError, /outside its declared output/)
+    end
   end
 
-  it "refuses an unknown kind of transform input" do
-    expect { McpAllowlist.configuration.transform(:odd, takes: :array) { |values| values } }.to raise_error(ArgumentError)
+  it "refuses a Hash transform answer that nests a value or is not a Hash" do
+    config = McpAllowlist.configuration
+    config.transform(:deep, takes: :hash, returns: %i[inner]) { |people| people.map { |person| { inner: person } } }
+    config.transform(:text, takes: :hash, returns: %i[id]) { |people| people.map { |person| person[:name] } }
+    row = { owner: { id: 3, name: "Markerov" } }
+
+    expect { described_class.row(row, { owner: :deep }) }.to raise_error(ArgumentError)
+    expect { described_class.row(row, { owner: :text }) }.to raise_error(ArgumentError)
+  end
+
+  it "accepts a Hash transform answer with only some of its declared keys" do
+    McpAllowlist.configuration.transform(:company, takes: :hash, returns: %i[id name]) { |rows| rows.map { |row| { id: row[:id] } } }
+
+    expect(described_class.row({ client: { id: 5, inn: "7701" } }, { client: :company })).to eq(client: { id: 5 })
+  end
+
+  it "refuses to register a transform without a sound declaration" do
+    config = McpAllowlist.configuration
+
+    expect { config.transform(:odd, takes: :array) { |values| values } }.to raise_error(ArgumentError)
+    expect { config.transform(:open, takes: :hash) { |values| values } }.to raise_error(ArgumentError)
+    expect { config.transform(:open, takes: :hash, returns: []) { |values| values } }.to raise_error(ArgumentError)
+    expect { config.transform(:odd, returns: %i[id]) { |values| values } }.to raise_error(ArgumentError)
   end
 
   it "keeps nil" do

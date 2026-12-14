@@ -10,8 +10,12 @@ the language model only what an allow-list names. It is built on the official
   projection: a shape names every key that may leave and how (`:keep`, `:scrub`, or a
   transform you register). A key the shape does not name is dropped, and a Hash or an Array
   where the shape expects a scalar raises. Any other return value from `perform` is reported
-  and answers the failure sentence. The meta beside the rows may hold only scalars and one
-  level of Hash of scalars.
+  and answers the failure sentence.
+- The meta beside the rows may hold only scalars and one level of Hash of scalars, and is
+  meant for counts, ids, dates, flags and paging values. It passes no shape and no scrub, so
+  never put text in it.
+- A string under `:keep` leaves as it is, unscrubbed. A tool that builds its rows itself is
+  responsible for every string it keeps; use `:scrub` for any free text.
 - A refusal answers a fixed sentence. An unexpected error is reported to your reporter and
   answers another fixed sentence. No exception message reaches the model.
 - One log line per call names the declared arguments and counts the others. It never writes a
@@ -24,8 +28,11 @@ McpAllowlist.configure do |config|
   config.logger = Rails.logger
   config.not_found_errors = [ ActiveRecord::RecordNotFound ]
   config.error_reporter = ->(error, tool_name) { Rails.error.report(error, context: { tool: tool_name }) }
-  # A transform takes scalars unless it says `takes: :hash`; either way it returns what it built.
-  config.transform(:person, takes: :hash) { |people| people.map { |person| { person_id: person[:id] } } }
+  # A transform takes scalars unless it says `takes: :hash`. A :hash transform names the keys of
+  # the Hash it answers in `returns:`; an answer with another key raises.
+  config.transform(:person, takes: :hash, returns: %i[person_id]) do |people|
+    people.map { |person| { person_id: person[:id] } }
+  end
 end
 
 class ListProjects < McpAllowlist::Tool
@@ -49,6 +56,9 @@ status, headers, body = McpAllowlist::Endpoint.call(
   request: request, caller: current_caller, registry: REGISTRY, name: "my_app", version: "1"
 )
 ```
+
+Write each tool as `class ListProjects < McpAllowlist::Tool`: the gem's constants, such as
+`PAGE_PROPERTIES`, resolve in the class body only in that form, not in a `Class.new` block.
 
 Route the other verbs to `McpAllowlist::MethodNotAllowed`, before your authentication:
 
