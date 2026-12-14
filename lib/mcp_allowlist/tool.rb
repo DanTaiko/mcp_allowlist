@@ -46,8 +46,15 @@ module McpAllowlist
 
       def read_only? = annotations_value&.read_only_hint == true
 
-      # The caller needs any one of these keys.
-      def gate(*keys) = @gate_keys = keys.flatten.freeze
+      # The caller needs any one of these keys. An empty list would open the tool to every
+      # caller exactly as `gateless` does, so it raises: an open tool says so with `gateless`.
+      def gate(*keys)
+        keys = keys.flatten
+        raise ArgumentError, "gate needs at least one key; use gateless for an open tool" if keys.empty?
+        raise ArgumentError, "gate keys must not be blank" if keys.any? { |key| key.nil? || key.to_s.strip.empty? }
+
+        @gate_keys = keys.freeze
+      end
 
       # Every caller may use this tool.
       def gateless = @gate_keys = [].freeze

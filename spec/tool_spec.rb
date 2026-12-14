@@ -121,6 +121,14 @@ RSpec.describe McpAllowlist::Tool do
     expect(tool.allowed?(SpecCaller.new(8, []))).to be(false)
   end
 
+  it "refuses a gate without keys or with a blank key, which would open the tool to everyone" do
+    expect { Class.new(described_class) { gate } }.to raise_error(ArgumentError)
+    expect { Class.new(described_class) { gate([]) } }.to raise_error(ArgumentError)
+    expect { Class.new(described_class) { gate("reports_view", "") } }.to raise_error(ArgumentError)
+    expect { Class.new(described_class) { gate(nil) } }.to raise_error(ArgumentError)
+    expect { Class.new(described_class) { gate(" ") } }.to raise_error(ArgumentError)
+  end
+
   it "returns a page of a relation in id order" do
     relation = Struct.new(:rows) do
       def reorder(_) = self
