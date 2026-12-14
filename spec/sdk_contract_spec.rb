@@ -9,7 +9,7 @@ RSpec.describe "the mcp gem contract" do
       gateless
       arguments({ word: { type: "string", maxLength: 5 } }, required: [ "word" ])
 
-      def perform = { word: params[:word] }
+      def perform = record({ word: params[:word] }, { word: :keep })
     end
   end
   let(:caller) { SpecCaller.new(7, []) }
@@ -36,7 +36,7 @@ RSpec.describe "the mcp gem contract" do
 
     expect(tools.size).to eq(1)
 
-    expect(tool).to include("name" => "contract_echo", "description" => "Echoes one declared argument.")
+    expect(tool).to include("name" => "contract_echo", "title" => "Echo", "description" => "Echoes one declared argument.")
     expect(tool.dig("inputSchema", "properties").keys).to eq([ "word" ])
   end
 
@@ -45,7 +45,7 @@ RSpec.describe "the mcp gem contract" do
 
     expect(status).to eq(200)
     expect(body.dig("result", "isError")).to be(false)
-    expect(JSON.parse(body.dig("result", "content", 0, "text"))).to eq("word" => "abc")
+    expect(JSON.parse(body.dig("result", "content", 0, "text"))).to eq("data" => { "word" => "abc" })
   end
 
   it "passes the server context as a hash the tool reads with fetch" do
@@ -54,7 +54,10 @@ RSpec.describe "the mcp gem contract" do
       read_only_tool "contract_probe", title: "Probe", description: "Reads the caller."
       gateless
       arguments
-      define_method(:perform) { seen = caller.id and {} }
+      define_method(:perform) do
+        seen = caller.id
+        record({}, {})
+      end
     end
     call_endpoint(caller: caller, registry: McpAllowlist::Registry.new([ probe ]), body: tool_call("contract_probe"))
 
@@ -83,7 +86,23 @@ RSpec.describe "the mcp gem contract" do
   it "passes an undeclared argument through to the tool, which this gem then drops" do
     _, body = call_endpoint(caller: caller, registry: registry, body: tool_call("contract_echo", { word: "abc", extra: "x" }))
 
-    expect(JSON.parse(body.dig("result", "content", 0, "text"))).to eq("word" => "abc")
+    expect(JSON.parse(body.dig("result", "content", 0, "text"))).to eq("data" => { "word" => "abc" })
+  end
+
+  it "hands an exception the SDK catches outside a tool's rescue to the configured reporter, without its context" do
+    reported = []
+    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error.message, name ] }
+    broken = Class.new(McpAllowlist::Tool) do
+      read_only_tool "contract_broken", title: "Broken", description: "Raises before the tool's own rescue."
+      gateless
+      arguments
+      def self.call(**) = raise("outside the tool")
+    end
+    _, body = call_endpoint(caller: caller, registry: McpAllowlist::Registry.new([ broken ]), body: tool_call("contract_broken"))
+
+    expect(body["error"]).to include("code" => -32603)
+    expect(body.to_json).not_to include("outside the tool")
+    expect(reported).to eq([ [ "outside the tool", nil ] ])
   end
 
   it "marks an error response with the error keyword" do

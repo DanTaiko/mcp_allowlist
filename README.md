@@ -6,8 +6,12 @@ the language model only what an allow-list names. It is built on the official
 
 - Each request gets its own server with only the tools the caller's rights allow. A tool the
   caller may not use does not exist for that request.
-- Each tool answer passes through a projection: a shape names every key that may leave and how
-  (`:keep`, `:scrub`, or a transform you register). A key the shape does not name is dropped.
+- A tool answers only through `record`, `list` or `search_page`, which pass its data through a
+  projection: a shape names every key that may leave and how (`:keep`, `:scrub`, or a
+  transform you register). A key the shape does not name is dropped, and a Hash or an Array
+  where the shape expects a scalar raises. Any other return value from `perform` is reported
+  and answers the failure sentence. The meta beside the rows may hold only scalars and one
+  level of Hash of scalars.
 - A refusal answers a fixed sentence. An unexpected error is reported to your reporter and
   answers another fixed sentence. No exception message reaches the model.
 - One log line per call names the declared arguments and counts the others. It never writes a
@@ -20,7 +24,8 @@ McpAllowlist.configure do |config|
   config.logger = Rails.logger
   config.not_found_errors = [ ActiveRecord::RecordNotFound ]
   config.error_reporter = ->(error, tool_name) { Rails.error.report(error, context: { tool: tool_name }) }
-  config.transform(:person) { |people| people.map { |person| { person_id: person[:id] } } }
+  # A transform takes scalars unless it says `takes: :hash`; either way it returns what it built.
+  config.transform(:person, takes: :hash) { |people| people.map { |person| { person_id: person[:id] } } }
 end
 
 class ListProjects < McpAllowlist::Tool

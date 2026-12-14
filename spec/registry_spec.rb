@@ -6,7 +6,7 @@ RSpec.describe McpAllowlist::Registry do
       read_only_tool name, title: name, description: name
       keys.empty? ? gateless : gate(*keys)
       arguments
-      def perform = {}
+      def perform = list([], {})
     end
   end
 

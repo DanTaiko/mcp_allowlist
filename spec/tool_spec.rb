@@ -17,24 +17,69 @@ RSpec.describe McpAllowlist::Tool do
       read_only_tool "spec_tool", title: "Spec", description: "A tool for the specs."
       gate "reports_view"
       arguments({ id: { type: "integer" }, page: { type: "integer" }, per: { type: "integer" } })
-      define_method(:perform, &body)
+      define_method(:perform, &body) if body
     end
+  end
+
+  def reporting
+    reported = []
+    McpAllowlist.configuration.error_reporter = ->(error, name) { reported << [ error.class, name ] }
+    reported
   end
 
   def run(tool, **arguments) = tool.call(server_context: { caller: caller }, **arguments)
   def text(response) = response.content.first[:text]
 
-  it "answers the tool's payload as JSON" do
-    response = run(make_tool { { value: params[:id] } }, id: 5)
+  it "answers the projected payload as JSON" do
+    response = run(make_tool { record({ value: params[:id], hidden: "h" }, { value: :keep }) }, id: 5)
 
     expect(response.error?).to be(false)
-    expect(JSON.parse(text(response))).to eq("value" => "5")
+    expect(JSON.parse(text(response))).to eq("data" => { "value" => "5" })
   end
 
   it "keeps only declared arguments" do
-    response = run(make_tool { { keys: params.keys.sort } }, id: 1, secret: "x")
+    response = run(make_tool { record({ keys: params.keys.sort }, { keys: [ :keep ] }) }, id: 1, secret: "x")
 
-    expect(JSON.parse(text(response))).to eq("keys" => %w[id per])
+    expect(JSON.parse(text(response))).to eq("data" => { "keys" => %w[id per] })
+  end
+
+  it "projects a list of hashes the tool built itself, with its meta" do
+    tool = make_tool { list([ { id: 2, name: "b", note: "n" }, { id: 1, name: "a" } ], { id: :keep, name: :keep }, period: { id: 4, open: true }) }
+
+    expect(JSON.parse(text(run(tool)))).to eq(
+      "data" => [ { "id" => 2, "name" => "b" }, { "id" => 1, "name" => "a" } ],
+      "meta" => { "total" => 2, "period" => { "id" => 4, "open" => true } }
+    )
+  end
+
+  it "reports a payload that did not pass a projection and sends none of it" do
+    reported = reporting
+    response = run(make_tool { { secret: "Markerov" } })
+
+    expect([ response.error?, text(response) ]).to eq([ true, "msg:failed" ])
+    expect(reported).to eq([ [ McpAllowlist::Tool::Unprojected, "spec_tool" ] ])
+  end
+
+  it "reports meta deeper than one level of scalars" do
+    reported = reporting
+    nested = make_tool { list([], {}, period: { owner: { name: "Markerov" } }) }
+    listed = make_tool { list([], {}, names: [ "Markerov" ]) }
+
+    expect([ text(run(nested)), text(run(listed)) ]).to eq(%w[msg:failed msg:failed])
+    expect(reported.map(&:first)).to eq([ ArgumentError, ArgumentError ])
+  end
+
+  it "does not let a tool build a projected value itself" do
+    expect { McpAllowlist::Projected.new({ data: 1 }) }.to raise_error(NoMethodError)
+  end
+
+  it "reports a tool without perform as failed" do
+    reported = reporting
+    response = run(make_tool)
+
+    expect(text(response)).to eq("msg:failed")
+    expect(reported).to eq([ [ McpAllowlist::Tool::PerformMissing, "spec_tool" ] ])
+    expect(log.string).to include("outcome=failed")
   end
 
   it "answers the refusal sentence for refuse!" do
@@ -62,7 +107,7 @@ RSpec.describe McpAllowlist::Tool do
   end
 
   it "logs declared argument names and only a count of the others" do
-    run(make_tool { {} }, id: 3, "Markerov" => "Zinovy")
+    run(make_tool { list([], {}) }, id: 3, "Markerov" => "Zinovy")
 
     expect(log.string).to include("tool=spec_tool caller=7 args=id undeclared=1 rows=0 outcome=ok")
     expect(log.string).not_to include("Markerov")
@@ -70,7 +115,7 @@ RSpec.describe McpAllowlist::Tool do
   end
 
   it "gates by any one of its keys" do
-    tool = make_tool { {} }
+    tool = make_tool { list([], {}) }
 
     expect(tool.allowed?(caller)).to be(true)
     expect(tool.allowed?(SpecCaller.new(8, []))).to be(false)
@@ -84,11 +129,30 @@ RSpec.describe McpAllowlist::Tool do
     end
     tool = make_tool do
       rows, meta = id_page(relation.new([ 5, 1, 3 ]), total: 3)
-      { rows: rows, meta: meta }
+      list(rows, :keep, **meta)
     end
 
-    expect(JSON.parse(text(run(tool, page: 2, per: 10)))).to eq(
-      "rows" => [], "meta" => { "page" => 2, "per" => 10, "total" => 3, "total_pages" => 1 }
+    expect(JSON.parse(text(run(tool, page: 1, per: 10)))).to eq(
+      "data" => [ 1, 3, 5 ], "meta" => { "page" => 1, "per" => 10, "total" => 3, "total_pages" => 1 }
     )
+    expect(JSON.parse(text(run(tool, page: 2, per: 10)))).to eq(
+      "data" => [], "meta" => { "page" => 2, "per" => 10, "total" => 3, "total_pages" => 1 }
+    )
+  end
+
+  it "clamps the page to the schema's maximum" do
+    relation = Struct.new(:offsets) do
+      def reorder(_) = self
+      def offset(count) = tap { offsets << count }
+      def limit(_) = []
+    end.new([])
+    tool = make_tool do
+      rows, meta = id_page(relation, total: 0)
+      list(rows, :keep, **meta)
+    end
+
+    expect(JSON.parse(text(run(tool, page: 10**40, per: 10))).dig("meta", "page")).to eq(described_class::MAX_PAGE)
+    expect(relation.offsets).to eq([ (described_class::MAX_PAGE - 1) * 10 ])
+    expect(described_class::PAGE_PROPERTIES.dig(:page, :maximum)).to eq(described_class::MAX_PAGE)
   end
 end

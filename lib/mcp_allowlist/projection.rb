@@ -5,8 +5,13 @@ module McpAllowlist
   # dropped, so a field the data gains later never leaves until a shape names it. A nested list
   # of rows with an id is re-sorted by id, because a list ordered by a name the shape hides
   # would give the name away by its order.
+  #
+  # A value whose structure differs from its shape raises ArgumentError: a Hash or an Array
+  # under :keep or under a scalar transform would leave whole, unnamed keys and all.
   class Projection
     SCALARS = [ String, Symbol, Numeric, TrueClass, FalseClass ].freeze
+
+    def self.scalar?(value) = SCALARS.any? { |kind| value.is_a?(kind) }
 
     def self.row(value, shape) = new(shape).call(value)
     def self.rows(values, shape) = new([ shape ], top_list: true).call(values)
@@ -16,9 +21,9 @@ module McpAllowlist
       @top_list = top_list
     end
 
-    # Two passes: the first collects every value each transform must see, so a transform runs
-    # once per projection; the second builds the result and takes the transformed values back
-    # in the same order.
+    # Two passes: the first checks the structure and collects every value each transform must
+    # see, so a transform runs once per projection; the second builds the result and takes the
+    # transformed values back in the same order.
     def call(value)
       pending = Hash.new { |hash, name| hash[name] = [] }
       collect(value, @shape, pending)
@@ -30,20 +35,22 @@ module McpAllowlist
     private
 
     def transform(name, values)
-      results = McpAllowlist.configuration.transform_for(name).call(values)
+      results = McpAllowlist.configuration.transform_for(name).callable.call(values)
       raise ArgumentError, "transform #{name.inspect} returned #{results.size} values for #{values.size}" if results.size != values.size
 
-      results
+      results.each_with_index { |result, index| check_output(name, values[index], result) }
     end
 
     def collect(value, shape, pending)
       return if value.nil?
 
       case shape
-      when :keep then nil
-      when Symbol then pending[shape] << value
-      when Hash then shape.each { |key, inner| collect(value[key], inner, pending) if value.key?(key) }
-      when Array then value.each { |item| collect(item, shape.first, pending) }
+      when :keep then scalar(value)
+      when Symbol then pending[shape] << transform_input(shape, value)
+      when Hash
+        structure(value, Hash, shape)
+        shape.each { |key, inner| collect(value[key], inner, pending) if value.key?(key) }
+      when Array then structure(value, Array, shape).each { |item| collect(item, shape.first, pending) }
       else raise ArgumentError, "unknown shape: #{shape.inspect}"
       end
     end
@@ -52,11 +59,35 @@ module McpAllowlist
       return nil if value.nil?
 
       case shape
-      when :keep then scalar(value)
+      when :keep then value
       when Symbol then next_result(shape)
       when Hash then shape.each_with_object({}) { |(key, inner), out| out[key] = project(value[key], inner) if value.key?(key) }
       when Array then list(value, shape.first, top)
       end
+    end
+
+    def structure(value, kind, shape)
+      return value if value.is_a?(kind)
+
+      raise ArgumentError, "the shape #{shape.class} meets a #{value.class}"
+    end
+
+    # A :scalar transform sees only scalars; a :hash transform only a Hash.
+    def transform_input(name, value)
+      takes = McpAllowlist.configuration.transform_for(name).takes
+      return value if takes == :hash && value.is_a?(Hash)
+      return value if takes == :scalar && self.class.scalar?(value)
+
+      raise ArgumentError, "transform #{name.inspect} takes a #{takes}, not a #{value.class}"
+    end
+
+    # A transform answers what it built: a scalar, nil, or a Hash of scalars. It never hands its
+    # input back, which would let a Hash leave with keys no shape names.
+    def check_output(name, input, output)
+      return if output.nil? || self.class.scalar?(output)
+      return if output.is_a?(Hash) && !output.equal?(input) && output.each_value.all? { |inner| inner.nil? || self.class.scalar?(inner) }
+
+      raise ArgumentError, "transform #{name.inspect} returned a #{output.class} it did not build"
     end
 
     def next_result(name)
@@ -66,7 +97,7 @@ module McpAllowlist
     end
 
     def scalar(value)
-      return value if SCALARS.any? { |kind| value.is_a?(kind) }
+      return value if self.class.scalar?(value)
 
       raise ArgumentError, "a :keep shape holds a #{value.class}; name its keys instead"
     end

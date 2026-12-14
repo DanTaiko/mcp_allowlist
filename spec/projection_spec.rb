@@ -46,6 +46,51 @@ RSpec.describe McpAllowlist::Projection do
     expect { described_class.row({ name: "x" }, { name: :nope }) }.to raise_error(ArgumentError)
   end
 
+  it "refuses a Hash or an Array under :scrub, so no unnamed key leaves as text" do
+    expect { described_class.row({ note: { email: "a@b.c", secret: "S" } }, { note: :scrub }) }.to raise_error(ArgumentError)
+    expect { described_class.row({ note: [ "S1", { k: "S2" } ] }, { note: :scrub }) }.to raise_error(ArgumentError)
+  end
+
+  it "refuses a non-scalar in the built-in scrub called on its own" do
+    scrub = McpAllowlist.configuration.transform_for(:scrub).callable
+
+    expect(scrub.call([ nil ])).to eq([ nil ])
+    expect { scrub.call([ { secret: "S" } ]) }.to raise_error(ArgumentError)
+  end
+
+  it "refuses a Hash or an Array under any scalar transform before the transform runs" do
+    seen = []
+    McpAllowlist.configuration.transform(:upper) { |values| seen.concat(values).map(&:to_s) }
+
+    expect { described_class.row({ name: { secret: "S" } }, { name: :upper }) }.to raise_error(ArgumentError)
+    expect(seen).to be_empty
+  end
+
+  it "refuses a list shape on a non-list and a row shape on a non-row" do
+    expect { described_class.row({ notes: { secret: "S" } }, { notes: [ :scrub ] }) }.to raise_error(ArgumentError)
+    expect { described_class.row({ owner: "x" }, { owner: { id: :keep } }) }.to raise_error(ArgumentError)
+    expect { described_class.rows({ id: 1 }, { id: :keep }) }.to raise_error(ArgumentError)
+  end
+
+  it "gives a Hash to a transform registered as taking one, and sends only what it built" do
+    McpAllowlist.configuration.transform(:person, takes: :hash) { |people| people.map { |person| { person_id: person[:id] } } }
+
+    expect(described_class.row({ owner: { id: 3, name: "Markerov" } }, { owner: :person })).to eq(owner: { person_id: 3 })
+    expect { described_class.row({ owner: "Markerov" }, { owner: :person }) }.to raise_error(ArgumentError)
+  end
+
+  it "refuses a Hash transform that hands its input back or answers a nested value" do
+    McpAllowlist.configuration.transform(:echo, takes: :hash) { |people| people }
+    McpAllowlist.configuration.transform(:deep, takes: :hash) { |people| people.map { |person| { inner: person } } }
+
+    expect { described_class.row({ owner: { id: 3, name: "Markerov" } }, { owner: :echo }) }.to raise_error(ArgumentError)
+    expect { described_class.row({ owner: { id: 3, name: "Markerov" } }, { owner: :deep }) }.to raise_error(ArgumentError)
+  end
+
+  it "refuses an unknown kind of transform input" do
+    expect { McpAllowlist.configuration.transform(:odd, takes: :array) { |values| values } }.to raise_error(ArgumentError)
+  end
+
   it "keeps nil" do
     expect(described_class.row({ note: nil }, { note: :scrub })).to eq(note: nil)
   end

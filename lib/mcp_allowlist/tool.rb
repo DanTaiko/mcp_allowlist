@@ -4,6 +4,10 @@ module McpAllowlist
   # error handling: a refusal answers a fixed sentence, a missing row answers another, and any
   # other exception is reported and answers a third. No exception message reaches the model.
   #
+  # `perform` must return the value of `record`, `list` or `search_page`, a `Projected`; any
+  # other value is reported as a fault and answers the failure sentence, so nothing leaves
+  # without passing a shape.
+  #
   # The SDK calls the class method `call`; this class makes one instance per call with
   # `allocate` and never overrides `initialize`, so nothing of the SDK's own setup is skipped.
   #
@@ -11,11 +15,14 @@ module McpAllowlist
   class Tool < ::MCP::Tool
     class Refusal < StandardError; end
     class NotFound < StandardError; end
+    class PerformMissing < StandardError; end
+    class Unprojected < StandardError; end
 
     PER_CHOICES = [ 10, 20, 50, 100 ].freeze
     DEFAULT_PER = 20
+    MAX_PAGE = 100_000
     PAGE_PROPERTIES = {
-      page: { type: "integer", minimum: 1, description: "Page number, from 1." },
+      page: { type: "integer", minimum: 1, maximum: MAX_PAGE, description: "Page number, from 1." },
       per: { type: "integer", enum: PER_CHOICES, description: "Rows per page; 20 when omitted." }
     }.freeze
 
@@ -25,6 +32,7 @@ module McpAllowlist
       # Name, title and description, and the annotations every tool of this gem carries.
       def read_only_tool(name, title:, description:)
         tool_name(name)
+        title(title)
         description(description)
         read_only_annotations(title: title)
       end
@@ -59,7 +67,7 @@ module McpAllowlist
     def run
       started_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       outcome = "ok"
-      respond(perform)
+      respond(projected!(perform))
     rescue Refusal => refusal
       outcome = "refused"
       refuse(refusal.message)
@@ -86,7 +94,14 @@ module McpAllowlist
       @rows = 0
     end
 
-    def perform = raise NotImplementedError
+    # A StandardError, so a tool without `perform` is reported and logged as failed.
+    def perform = raise(PerformMissing, "#{self.class.tool_name} has no perform")
+
+    def projected!(result)
+      return result if result.is_a?(Projected)
+
+      raise Unprojected, "#{self.class.tool_name} returned a #{result.class}, not a projection"
+    end
 
     def declared_names = @raw_arguments.keys & Array(self.class.argument_names)
 
@@ -102,7 +117,7 @@ module McpAllowlist
 
     def message(key, **options) = McpAllowlist.configuration.message.call(key, **options)
 
-    def respond(payload) = ::MCP::Tool::Response.new([ { type: "text", text: payload.to_json } ])
+    def respond(projected) = ::MCP::Tool::Response.new([ { type: "text", text: projected.to_json } ])
 
     def refuse(sentence) = ::MCP::Tool::Response.new([ { type: "text", text: sentence } ], error: true)
 
@@ -118,7 +133,8 @@ module McpAllowlist
 
     def rows_sent(count) = @rows = count
 
-    # Serializer output as plain JSON values with symbol keys, the form a projection reads.
+    # Serializer output, or a Hash or Array the tool built, as plain JSON values with symbol
+    # keys, the form a projection reads.
     def plain(value) = JSON.parse(value.to_json, symbolize_names: true)
 
     def project_row(value, shape) = Projection.row(plain(value), shape)
@@ -126,25 +142,33 @@ module McpAllowlist
 
     def record(value, shape)
       rows_sent(1)
-      { data: project_row(value, shape) }
+      projected(data: project_row(value, shape))
     end
 
+    # A whole list; `meta` adds to the total (an `id_page` meta replaces it).
     def list(values, shape, **meta)
       rows_sent(values.size)
-      { data: project_rows(values, shape), meta: { total: values.size, **meta }.compact }
+      projected(data: project_rows(values, shape), meta: { total: values.size, **meta }.compact)
     end
 
     # A page of a search object (page, per, total, total_pages), in the search's own order.
     def search_page(search, values, shape, **meta)
       rows_sent(values.size)
-      { data: project_rows(values, shape),
-        meta: { page: search.page, per: search.per, total: search.total, total_pages: search.total_pages, **meta }.compact }
+      projected(data: project_rows(values, shape),
+                meta: { page: search.page, per: search.per, total: search.total, total_pages: search.total_pages, **meta }.compact)
+    end
+
+    def projected(data:, meta: nil)
+      payload = { data: data }
+      payload[:meta] = Projected.check_meta(meta) if meta
+      Projected.send(:new, payload)
     end
 
     # A page of a relation in id order, for a list whose usual order is by a name the model
-    # must not see. The relation must answer reorder, offset and limit.
+    # must not see. The relation must answer reorder, offset and limit. Pass the rows and the
+    # meta it returns to `list`.
     def id_page(relation, total:)
-      page = [ params[:page].to_i, 1 ].max
+      page = params[:page].to_i.clamp(1, MAX_PAGE)
       per = params[:per].to_i
       rows = relation.reorder(:id).offset((page - 1) * per).limit(per).to_a
       [ rows, { page: page, per: per, total: total, total_pages: [ (total.to_f / per).ceil, 1 ].max } ]

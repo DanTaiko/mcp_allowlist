@@ -8,8 +8,16 @@ module McpAllowlist
       bad_request: "Bad request."
     }.freeze
 
+    # What a transform takes: :scalar (one of Projection::SCALARS) or :hash (a Hash, from which
+    # the transform builds its own output).
+    TRANSFORM_INPUTS = %i[scalar hash].freeze
+
+    # A registered transform: the callable and the kind of value it takes.
+    Transform = Data.define(:callable, :takes)
+
     # message: ->(key, **options) { String }, the sentence a refusal answers.
-    # error_reporter: ->(error, tool_name) { }, called for an unexpected exception.
+    # error_reporter: ->(error, tool_name) { }, called for an unexpected exception; tool_name is
+    #   nil when the exception was raised outside a tool.
     attr_accessor :message, :error_reporter, :logger, :not_found_errors
 
     def initialize
@@ -17,17 +25,33 @@ module McpAllowlist
       @error_reporter = ->(_error, _tool_name) { }
       @logger = Logger.new(nil)
       @not_found_errors = []
-      @transforms = { scrub: ->(values) { values.map { |value| PiiScrubRu.scrub(value.to_s) } } }
+      @transforms = {}
+      transform(:scrub) { |values| values.map { |value| scrub(value) } }
     end
 
     # A transform takes every value of one projection that its name marks, in order, and
     # returns their replacements in the same order, so it can load what it needs in one query.
-    def transform(name, callable = nil, &block)
-      @transforms[name.to_sym] = callable || block
+    # The projection checks each value against `takes` before the transform sees it, so a
+    # :scalar transform never turns a Hash or an Array into text that carries unnamed keys.
+    def transform(name, callable = nil, takes: :scalar, &block)
+      raise ArgumentError, "takes must be one of #{TRANSFORM_INPUTS.inspect}" unless TRANSFORM_INPUTS.include?(takes)
+
+      @transforms[name.to_sym] = Transform.new(callable: callable || block, takes: takes)
     end
 
     def transform_for(name)
       @transforms.fetch(name) { raise ArgumentError, "no transform named #{name.inspect}" }
+    end
+
+    private
+
+    # The built-in transform checks its input itself as well, so it stays safe when it is
+    # called outside a projection.
+    def scrub(value)
+      return nil if value.nil?
+      raise ArgumentError, "scrub takes a scalar, not a #{value.class}" unless Projection.scalar?(value)
+
+      PiiScrubRu.scrub(value.to_s)
     end
   end
 end
