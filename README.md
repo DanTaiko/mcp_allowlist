@@ -21,6 +21,15 @@ the language model only what an allow-list names. It is built on the official
 - One log line per call names the declared arguments and counts the others. It never writes a
   value.
 
+## Installation
+
+```bash
+bundle add mcp_allowlist
+```
+
+Ruby 3.3 or later, Rails 7.1 or later. Text scrubbing uses
+[pii_scrub_ru](https://github.com/DanTaiko/pii_scrub_ru), which is installed with it.
+
 ## Usage
 
 ```ruby
